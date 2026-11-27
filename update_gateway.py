@@ -51,7 +51,7 @@ def request_json(s: requests.Session, method: str, path: str, **kwargs: Any) -> 
                 time.sleep(min(delay * (2 ** attempt), 60))
                 continue
         if not response.ok:
-            raise RuntimeError(f"Cloudflare API {method} {path} failed with HTTP {response.status_code}")
+            raise RuntimeError(f"Cloudflare API {method} {path} failed with HTTP {response.status_code}: {response.text[:500]}")
         payload = response.json()
         if not payload.get("success"):
             raise RuntimeError(f"Cloudflare API {method} {path} returned success=false")
