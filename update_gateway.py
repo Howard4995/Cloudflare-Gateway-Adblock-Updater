@@ -15,7 +15,7 @@ LIST_PREFIX = "Hagezi-ProPlus-List-"
 POLICY_NAME = "Hagezi-ProPlus-Policy"
 POLICY_PREFIX = f"{POLICY_NAME}-"
 CHUNK_SIZE = 1000
-POLICY_PRECEDENCE = 10000
+POLICY_PRECEDENCE = 9990
 MAX_POLICY_EXPRESSION_CHARS = 3500
 SOURCE_URLS = (
     "https://hagezi-mirror.dnsbunker.org/wildcard/pro.plus-onlydomains.txt",
