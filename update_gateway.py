@@ -63,11 +63,11 @@ def all_items(s: requests.Session, path: str) -> list[dict[str, Any]]:
     result: list[dict[str, Any]] = []
     page = 1
     while True:
-        payload = request_json(s, "GET", path, params={"page": page, "per_page": 100})
+        payload = request_json(s, "GET", path, params={"page": page, "per_page": 1000})
         page_items = payload.get("result") or []
         result.extend(page_items)
         info = payload.get("result_info") or {}
-        if not page_items or page * int(info.get("per_page", 100)) >= int(info.get("total_count", len(result))):
+        if not page_items or page * int(info.get("per_page", 1000)) >= int(info.get("total_count", len(result))):
             return result
         page += 1
 
