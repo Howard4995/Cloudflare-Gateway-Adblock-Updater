@@ -13,8 +13,10 @@ TOKEN = os.environ.get("CLOUDFLARE_API_TOKEN", "")
 BASE_URL = f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT_ID}/gateway"
 LIST_PREFIX = "Hagezi-ProPlus-List-"
 POLICY_NAME = "Hagezi-ProPlus-Policy"
+POLICY_PREFIX = f"{POLICY_NAME}-"
 CHUNK_SIZE = 1000
 POLICY_PRECEDENCE = 10000
+MAX_POLICY_EXPRESSION_CHARS = 3500
 SOURCE_URLS = (
     "https://hagezi-mirror.dnsbunker.org/wildcard/pro.plus-onlydomains.txt",
     "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/pro.plus-onlydomains.txt",
@@ -138,16 +140,49 @@ def sync_list(s: requests.Session, existing: dict[str, Any] | None, name: str, v
     return existing
 
 
-def sync_policy(s: requests.Session, rules: list[dict[str, Any]], list_ids: list[str], domain_count: int) -> None:
+def policy_groups(list_ids: list[str]) -> list[list[str]]:
+    groups: list[list[str]] = []
+    current: list[str] = []
+    for list_id in list_ids:
+        candidate = current + [list_id]
+        expression = " or ".join(f"any(dns.domains[*] in ${item})" for item in candidate)
+        if current and len(expression) > MAX_POLICY_EXPRESSION_CHARS:
+            groups.append(current)
+            current = [list_id]
+        else:
+            current = candidate
+    if current:
+        groups.append(current)
+    return groups
+
+
+def managed_policies(rules: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    return {
+        rule.get("name", ""): rule
+        for rule in rules
+        if rule.get("name") == POLICY_NAME or rule.get("name", "").startswith(POLICY_PREFIX)
+    }
+
+
+def sync_policies(s: requests.Session, rules: list[dict[str, Any]], list_ids: list[str], domain_count: int) -> None:
     if not list_ids:
         raise RuntimeError("No lists were produced; refusing to change policy")
-    traffic = " or ".join(f"any(dns.domains[*] in ${list_id})" for list_id in list_ids)
-    payload = {"action": "block", "description": f"Hagezi Pro++ ({len(list_ids)} lists, {domain_count} domains)", "enabled": True, "filters": ["dns"], "name": POLICY_NAME, "precedence": POLICY_PRECEDENCE, "traffic": traffic}
-    existing = next((r for r in rules if r.get("name") == POLICY_NAME), None)
-    if existing:
-        request_json(s, "PUT", f"/rules/{existing['id']}", json=payload)
-    else:
-        request_json(s, "POST", "/rules", json=payload)
+    groups = policy_groups(list_ids)
+    existing = managed_policies(rules)
+    desired_names: set[str] = set()
+    for index, group in enumerate(groups, 1):
+        name = POLICY_NAME if len(groups) == 1 else f"{POLICY_NAME}-{index:03d}"
+        desired_names.add(name)
+        traffic = " or ".join(f"any(dns.domains[*] in ${list_id})" for list_id in group)
+        payload = {"action": "block", "description": f"Hagezi Pro++ ({len(group)} lists, {domain_count} domains)", "enabled": True, "filters": ["dns"], "name": name, "precedence": POLICY_PRECEDENCE + index - 1, "traffic": traffic}
+        current = existing.get(name)
+        if current:
+            request_json(s, "PUT", f"/rules/{current['id']}", json=payload)
+        else:
+            request_json(s, "POST", "/rules", json=payload)
+    for name, rule in existing.items():
+        if name not in desired_names:
+            request_json(s, "DELETE", f"/rules/{rule['id']}")
 
 
 def main() -> int:
@@ -160,7 +195,7 @@ def main() -> int:
     synced: list[dict[str, Any]] = []
     for index, values in enumerate(desired_chunks, 1):
         synced.append(sync_list(s, current_lists.get(index), f"{LIST_PREFIX}{index:03d}", values))
-    sync_policy(s, rules, [item["id"] for item in synced], len(domains))
+    sync_policies(s, rules, [item["id"] for item in synced], len(domains))
     obsolete = [item for index, item in current_lists.items() if index > len(desired_chunks)]
     for item in obsolete:
         request_json(s, "DELETE", f"/lists/{item['id']}")
@@ -174,5 +209,3 @@ if __name__ == "__main__":
     except Exception as exc:
         log.error("Update failed: %s", exc)
         raise SystemExit(1)
-
-
